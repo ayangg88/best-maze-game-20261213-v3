@@ -388,13 +388,13 @@ const input = createInput(canvas, {
 
 // ---- Deterministic screenshot staging (?shot=cover|frost|void|win) ----
 
-function revealAlongSolution(fraction) {
+function revealAlongSolution(fraction, radius = 2) {
   const solution = state.maze.solution;
   const count = Math.floor(solution.length * fraction);
   for (let i = 0; i < count; i++) {
     const [cx, cy] = solution[i];
-    for (let y = cy - 2; y <= cy + 2; y++)
-      for (let x = cx - 2; x <= cx + 2; x++)
+    for (let y = cy - radius; y <= cy + radius; y++)
+      for (let x = cx - radius; x <= cx + radius; x++)
         if (x >= 0 && y >= 0 && x < state.maze.width && y < state.maze.height) {
           state.explored.add(x + ',' + y);
         }
@@ -414,8 +414,8 @@ function placeHeroOnSolution(fraction) {
   return [cx, cy];
 }
 
-function placeSentinelNear(heroCell, dx, dy, chasing = true) {
-  const sentinel = state.sentinels[0];
+function placeSentinelNear(heroCell, dx, dy, chasing = true, index = 0) {
+  const sentinel = state.sentinels[index];
   if (!sentinel) return;
   // Find the nearest floor cell to the requested offset.
   let best = null, bestScore = Infinity;
@@ -433,8 +433,10 @@ function stageShot(name) {
   if (name === 'cover') {
     loadLevel(0);
     state.mode = 'playing';
-    const heroCell = placeHeroOnSolution(0.42);
-    revealAlongSolution(0.68);
+    // Hero a few steps from the EXIT so key, sentinel chase and the glowing
+    // locked portal all share the cover frame.
+    const heroCell = placeHeroOnSolution(0.88);
+    revealAlongSolution(0.72);
     // Keep the key visible near the hero for the cover read.
     const keySpot = state.floorCells
       .filter(([x, y]) => Math.abs(x - heroCell[0]) + Math.abs(y - heroCell[1]) === 3)
@@ -442,7 +444,7 @@ function stageShot(name) {
     if (keySpot) state.maze.key = keySpot;
     state.explored.add(state.maze.key.join(','));
     placeSentinelNear(heroCell, -3, 2);
-    if (state.sentinels[1]) placeSentinelNear(heroCell, 4, -3, false);
+    if (state.sentinels[1]) placeSentinelNear(heroCell, 4, -3, false, 1);
     state.elapsed = 47;
     state.moves = 38;
     state.score = 750;
@@ -453,8 +455,11 @@ function stageShot(name) {
   } else if (name === 'frost') {
     loadLevel(1);
     state.mode = 'playing';
-    // Hero mid-slide on ice, portal ring in frame.
-    const iceCell = state.maze.iceCells[Math.floor(state.maze.iceCells.length / 2)] || [5, 5];
+    // Hero mid-slide on the ice cell nearest the maze centre, so the hero,
+    // portal ring and a chasing sentinel all sit inside the frame.
+    const iceCell = state.maze.iceCells.slice().sort((a, b) =>
+      (Math.abs(a[0] - state.maze.width / 2) + Math.abs(a[1] - state.maze.height / 2)) -
+      (Math.abs(b[0] - state.maze.width / 2) + Math.abs(b[1] - state.maze.height / 2)))[0] || [5, 5];
     state.hero.x = iceCell[0] + 0.5;
     state.hero.y = iceCell[1] + 0.5;
     state.hero.vx = 3.2;
@@ -480,8 +485,8 @@ function stageShot(name) {
   } else if (name === 'void') {
     loadLevel(4);
     state.mode = 'playing';
-    const heroCell = placeHeroOnSolution(0.72);
-    revealAlongSolution(0.85);
+    const heroCell = placeHeroOnSolution(0.86);
+    revealAlongSolution(1, 4);
     state.hasKey = true;
     // Boss sentinel looming in the lantern light.
     const boss = state.sentinels.find((s) => s.isBoss) || state.sentinels[0];
@@ -493,13 +498,17 @@ function stageShot(name) {
       boss.facing = Math.atan2(state.hero.y - boss.y, state.hero.x - boss.x);
       boss.mode = 'chase';
     }
+    // Other sentinels patrol far away; the boss owns this frame.
+    state.sentinels.forEach((sentinel, i) => {
+      if (!sentinel.isBoss) placeSentinelNear(heroCell, -8 + i * 3, -6, false, i);
+    });
     state.elapsed = 154;
-    state.moves = 118;
+    state.moves = state.maze.par + 17;
     state.score = 2960;
     state.gemsTaken = 7;
     state.gemsLeft = state.gemsLeft.slice(7);
     state.hearts = 2;
-    showMessage('👑 The Crown Sentinel guards the EXIT!');
+    showMessage('👑 Crown Sentinel ahead!');
     state.messageTimer = 99;
   } else if (name === 'win') {
     loadLevel(2);

@@ -148,7 +148,7 @@ function drawWallBlock(ctx, state, cellX, cellY, px, py, time) {
   ctx.globalAlpha = 1;
   // Crystal studs grow on some wall tops.
   const hash = tileHash(cellX, cellY, 99 + state.level.index);
-  if (floorNear && hash > 0.62) {
+  if (floorNear && hash > 0.45) {
     const cx = px + cell * (0.3 + hash * 0.4);
     const cy = py - lift + cell * 0.42;
     const size = 7 + hash * 9;
@@ -365,6 +365,7 @@ export function drawHero(ctx, state, px, py, time) {
   const blink = hero.invulnerable > 0 && Math.floor(time * 14) % 2 === 0;
   ctx.save();
   ctx.translate(px, py);
+  ctx.scale(1.32, 1.32);
   if (blink) ctx.globalAlpha = 0.35;
   // Lantern glow pool.
   const glow = ctx.createRadialGradient(16, 2, 2, 16, 2, 92);
@@ -459,7 +460,7 @@ export function drawHero(ctx, state, px, py, time) {
 }
 
 export function drawSentinel(ctx, state, sentinel, px, py, time) {
-  const scale = sentinel.isBoss ? 1.55 : 1.12;
+  const scale = sentinel.isBoss ? 1.72 : 1.28;
   const bob = Math.sin(sentinel.bobPhase) * 4;
   const chasing = sentinel.mode === 'chase';
   // Vision cone.
@@ -613,17 +614,12 @@ export function drawMazeWorld(ctx, state, time) {
     }
   }
 
-  drawSwitchAndPortals(ctx, state, camera, time);
   state.gemsLeft.forEach(([gx, gy], index) => {
     const [px, py] = cellToScreen(state, camera, gx + 0.5, gy + 0.5);
     drawGem(ctx, px, py, time, index, palette.crystal);
   });
-  if (!state.hasKey) {
-    const [kx, ky] = cellToScreen(state, camera, state.maze.key[0] + 0.5, state.maze.key[1] + 0.5);
-    drawGoldenKey(ctx, kx, ky, time);
-  }
-  const [exitX, exitY] = cellToScreen(state, camera, state.maze.exit[0] + 0.5, state.maze.exit[1] + 0.5);
-  drawExitPortal(ctx, state, exitX, exitY, time);
+  // Key and EXIT draw after the walls (below) so their labels and glow are
+  // never buried behind a tall wall block in the row beneath them.
 
   // Walls and actors sorted by row, so tall walls overlap correctly.
   const actors = [
@@ -651,6 +647,14 @@ export function drawMazeWorld(ctx, state, time) {
     if (actor.kind === 'hero') drawHero(ctx, state, px, py, time);
     else drawSentinel(ctx, state, actor.ref, px, py, time);
   }
+
+  drawSwitchAndPortals(ctx, state, camera, time);
+  if (!state.hasKey) {
+    const [kx, ky] = cellToScreen(state, camera, state.maze.key[0] + 0.5, state.maze.key[1] + 0.5);
+    drawGoldenKey(ctx, kx, ky, time);
+  }
+  const [exitX, exitY] = cellToScreen(state, camera, state.maze.exit[0] + 0.5, state.maze.exit[1] + 0.5);
+  drawExitPortal(ctx, state, exitX, exitY, time);
 
   drawParticles(ctx, state);
 
