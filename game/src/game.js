@@ -7,7 +7,7 @@
 import { buildLevelMaze, findClickPath, isWalkableTile, makeSeededRandom } from './maze-generator.js';
 import { LEVELS, levelForIndex, starRatingForRun, scoreForRun } from './levels-and-biomes.js';
 import { createSentinel, updateSentinel, sentinelTouchesHero } from './sentinels.js';
-import { drawMazeWorld, VIEW } from './renderer.js';
+import { cameraForHero, drawMazeWorld, VIEW } from './renderer.js';
 import { drawTopHud, drawSidePanel, drawStartScreen, drawPauseScreen, drawWinScreen, drawLoseScreen } from './hud.js';
 import { revealAroundHero } from './minimap.js';
 import { createInput, pointInButton } from './input.js';
@@ -80,6 +80,9 @@ function burstParticles(cellX, cellY, color, count = 16) {
 function loadLevel(levelIndex) {
   state.level = levelForIndex(levelIndex);
   state.maze = buildLevelMaze(state.level, seed + levelIndex * 101);
+  // Static whole-maze camera: sets VIEW.cell for this maze size and the
+  // letterbox offsets click-to-walk maps through, before the first frame.
+  state.camera = cameraForHero(state);
   state.hero = {
     x: state.maze.start[0] + 0.5, y: state.maze.start[1] + 0.5,
     vx: 0, vy: 0, invulnerable: 0, lastCell: state.maze.start.join(','),
@@ -319,8 +322,8 @@ function updateParticles(dt) {
   // Ambient drifting motes keep every biome alive.
   if (Math.random() < 0.25) {
     state.particles.push({
-      worldX: state.camera.x + Math.random() * 15,
-      worldY: state.camera.y + Math.random() * 11.5,
+      worldX: Math.random() * state.maze.width,
+      worldY: Math.random() * state.maze.height,
       vx: (Math.random() - 0.5) * 18, vy: -12 - Math.random() * 18,
       life: 2.6, maxLife: 2.6, size: 1.6 + Math.random() * 2,
       color: state.level.palette.accent, screenX: 0, screenY: 0,
@@ -371,6 +374,8 @@ const input = createInput(canvas, {
       return;
     }
     if (state.mode !== 'playing' || x >= VIEW.panelX || y < VIEW.hudHeight) return;
+    // state.camera holds the letterbox offsets (in cells) and VIEW.cell the
+    // fitted cell size, so this maps a click to the exact maze cell shown.
     const cellX = Math.floor(state.camera.x + x / VIEW.cell);
     const cellY = Math.floor(state.camera.y + (y - VIEW.hudHeight) / VIEW.cell);
     if (cellX < 0 || cellY < 0 || cellX >= state.maze.width || cellY >= state.maze.height) return;
@@ -433,10 +438,10 @@ function stageShot(name) {
   if (name === 'cover') {
     loadLevel(0);
     state.mode = 'playing';
-    // Hero a few steps from the EXIT so key, sentinel chase and the glowing
-    // locked portal all share the cover frame.
-    const heroCell = placeHeroOnSolution(0.88);
-    revealAlongSolution(0.72);
+    // Hero mid-maze with a sentinel chasing: the whole keep is on screen, so
+    // key, door, EXIT portal and both sentinels all share the cover frame.
+    const heroCell = placeHeroOnSolution(0.52);
+    revealAlongSolution(0.75);
     // Keep the key visible near the hero for the cover read.
     const keySpot = state.floorCells
       .filter(([x, y]) => Math.abs(x - heroCell[0]) + Math.abs(y - heroCell[1]) === 3)

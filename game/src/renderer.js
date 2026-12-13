@@ -5,17 +5,34 @@
 
 import { tileHash } from './maze-generator.js';
 
-export const VIEW = { width: 1280, height: 800, hudHeight: 68, panelX: 960, cell: 64 };
+export const VIEW = { width: 1280, height: 800, hudHeight: 68, panelX: 960, cell: 48 };
+
+// The WHOLE maze is always on screen: the cell size shrinks to fit the
+// largest keep (27x21 -> 34px) and grows for the smallest (19x15 -> 48px),
+// with the maze centred in the play area (letterbox offsets). The camera is
+// static — expressed in cell coordinates so cellToScreen, click-to-walk and
+// particle projection all keep working: camera.x/y are the (negative) cell
+// coordinates of the play area's top-left corner.
+export function mazeLayout(state) {
+  const playHeight = VIEW.height - VIEW.hudHeight;
+  const cell = Math.floor(Math.min(
+    VIEW.panelX / state.maze.width, playHeight / state.maze.height));
+  return {
+    cell,
+    offsetX: Math.floor((VIEW.panelX - cell * state.maze.width) / 2),
+    offsetY: Math.floor((playHeight - cell * state.maze.height) / 2),
+  };
+}
 
 export function cameraForHero(state) {
-  const viewWidth = VIEW.panelX / VIEW.cell;
-  const viewHeight = (VIEW.height - VIEW.hudHeight) / VIEW.cell;
-  const clampAxis = (value, mazeSize, viewSize) =>
-    mazeSize <= viewSize ? (mazeSize - viewSize) / 2
-      : Math.max(0, Math.min(mazeSize - viewSize, value - viewSize / 2));
+  const layout = mazeLayout(state);
+  VIEW.cell = layout.cell;
   return {
-    x: clampAxis(state.hero.x, state.maze.width, viewWidth),
-    y: clampAxis(state.hero.y, state.maze.height, viewHeight),
+    x: -layout.offsetX / layout.cell,
+    y: -layout.offsetY / layout.cell,
+    cell: layout.cell,
+    offsetX: layout.offsetX,
+    offsetY: layout.offsetY,
   };
 }
 
@@ -33,7 +50,11 @@ function drawFloorTile(ctx, state, tile, cellX, cellY, px, py, time) {
   ctx.fillRect(px, py, cell, cell);
   // Speckled stone + a faint glowing rune crack on some tiles.
   const hash = tileHash(cellX, cellY, state.level.index);
-  ctx.fillStyle = 'rgba(255,255,255,0.07)';
+  // Bright inner wash so corridors read instantly against the dark walls,
+  // even at thumbnail size.
+  ctx.fillStyle = 'rgba(255,244,214,0.16)';
+  ctx.fillRect(px + 2, py + 2, cell - 4, cell - 4);
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
   for (let i = 0; i < 3; i++) {
     const sx = px + tileHash(cellX, cellY, i + 11) * (cell - 8) + 4;
     const sy = py + tileHash(cellX, cellY, i + 23) * (cell - 8) + 4;
@@ -50,8 +71,8 @@ function drawFloorTile(ctx, state, tile, cellX, cellY, px, py, time) {
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(0,0,0,0.38)';
+  ctx.lineWidth = 1.4;
   ctx.strokeRect(px + 0.5, py + 0.5, cell - 1, cell - 1);
 
   if (tile === 'I') drawIceTile(ctx, px, py, cellX, cellY, time);
@@ -114,7 +135,7 @@ function drawWallBlock(ctx, state, cellX, cellY, px, py, time) {
   const floorBelow = grid[cellY + 1]?.[cellX] !== '#';
   const floorNear = floorBelow || grid[cellY - 1]?.[cellX] !== '#' ||
     grid[cellY]?.[cellX - 1] !== '#' || grid[cellY]?.[cellX + 1] !== '#';
-  const lift = floorNear ? 15 : 5;
+  const lift = floorNear ? Math.max(8, cell * 0.24) : 4;
 
   // Drop shadow onto the corridor below.
   if (floorBelow) {
@@ -151,7 +172,7 @@ function drawWallBlock(ctx, state, cellX, cellY, px, py, time) {
   if (floorNear && hash > 0.45) {
     const cx = px + cell * (0.3 + hash * 0.4);
     const cy = py - lift + cell * 0.42;
-    const size = 7 + hash * 9;
+    const size = (7 + hash * 9) * Math.max(0.62, cell / 64);
     ctx.save();
     ctx.shadowColor = palette.crystal;
     ctx.shadowBlur = 12;
@@ -172,6 +193,8 @@ function drawGoldenKey(ctx, px, py, time) {
   const bob = Math.sin(time * 3.4) * 4;
   ctx.save();
   ctx.translate(px, py + bob);
+  const keyScale = Math.max(0.82, Math.min(1.1, VIEW.cell / 46));
+  ctx.scale(keyScale, keyScale);
   ctx.rotate(-0.6 + Math.sin(time * 2.2) * 0.12);
   ctx.shadowColor = '#ffd23e';
   ctx.shadowBlur = 22;
@@ -192,6 +215,9 @@ function drawFloatingLabel(ctx, px, py, text, color) {
   ctx.save();
   ctx.font = '900 15px system-ui, sans-serif';
   const width = ctx.measureText(text).width + 16;
+  // Keep the whole label inside the play area, even on the maze edges.
+  px = Math.max(width / 2 + 4, Math.min(VIEW.panelX - width / 2 - 4, px));
+  py = Math.max(VIEW.hudHeight + 16, py);
   ctx.fillStyle = 'rgba(5,2,12,0.78)';
   ctx.beginPath();
   ctx.roundRect(px - width / 2, py - 13, width, 22, 11);
@@ -235,17 +261,28 @@ function drawExitPortal(ctx, state, px, py, time) {
   const locked = !state.hasKey;
   const ringColor = locked ? '#ffb03a' : '#3dff8e';
   // Light beam shooting up so the exit reads from anywhere on screen.
-  const beam = ctx.createLinearGradient(0, py - 190, 0, py);
+  const beam = ctx.createLinearGradient(0, py - 270, 0, py);
   beam.addColorStop(0, 'rgba(61,255,142,0)');
-  beam.addColorStop(1, locked ? 'rgba(255,176,58,0.4)' : 'rgba(61,255,142,0.5)');
+  beam.addColorStop(1, locked ? 'rgba(255,176,58,0.5)' : 'rgba(61,255,142,0.6)');
   ctx.fillStyle = beam;
   ctx.beginPath();
-  ctx.moveTo(px - 15, py);
-  ctx.lineTo(px + 15, py);
-  ctx.lineTo(px + 34, py - 190);
-  ctx.lineTo(px - 34, py - 190);
+  ctx.moveTo(px - 20, py);
+  ctx.lineTo(px + 20, py);
+  ctx.lineTo(px + 46, py - 270);
+  ctx.lineTo(px - 46, py - 270);
   ctx.closePath();
   ctx.fill();
+  // Ground glow ring, wider than one cell so it pops at thumbnail size.
+  ctx.save();
+  ctx.strokeStyle = ringColor;
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = 4;
+  ctx.shadowColor = ringColor;
+  ctx.shadowBlur = 18;
+  ctx.beginPath();
+  ctx.ellipse(px, py + cell * 0.34, cell * 0.72, cell * 0.3, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
   ctx.save();
   ctx.translate(px, py);
   ctx.shadowColor = ringColor;
@@ -253,9 +290,9 @@ function drawExitPortal(ctx, state, px, py, time) {
   for (let ring = 0; ring < 3; ring++) {
     ctx.strokeStyle = ringColor;
     ctx.globalAlpha = 0.95 - ring * 0.25;
-    ctx.lineWidth = 6 - ring;
+    ctx.lineWidth = 7 - ring;
     ctx.beginPath();
-    ctx.ellipse(0, 0, cell * (0.42 - ring * 0.09), cell * (0.52 - ring * 0.1),
+    ctx.ellipse(0, 0, cell * (0.56 - ring * 0.11), cell * (0.68 - ring * 0.12),
       Math.sin(time * 2 + ring) * 0.18, time * (1.6 + ring * 0.7), time * (1.6 + ring * 0.7) + Math.PI * 1.55);
     ctx.stroke();
   }
@@ -266,17 +303,17 @@ function drawExitPortal(ctx, state, px, py, time) {
   core.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = core;
   ctx.beginPath();
-  ctx.ellipse(0, 0, cell * 0.4, cell * 0.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, cell * 0.54, cell * 0.66, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
   if (locked) {
     ctx.save();
-    ctx.font = '26px system-ui, sans-serif';
+    ctx.font = '28px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('🔒', px, py + 9);
+    ctx.fillText('🔒', px, py + 10);
     ctx.restore();
   }
-  drawFloatingLabel(ctx, px, py - cell * 0.78, locked ? 'EXIT · LOCKED' : 'EXIT →', ringColor);
+  drawFloatingLabel(ctx, px, py - cell * 1.02, locked ? 'EXIT · LOCKED' : 'EXIT →', ringColor);
 }
 
 function drawDoorOrGate(ctx, state, tile, px, py, time) {
@@ -297,7 +334,7 @@ function drawDoorOrGate(ctx, state, tile, px, py, time) {
   ctx.strokeStyle = bars;
   ctx.lineWidth = 6;
   for (let i = 0; i < 4; i++) {
-    const bx = px + 12 + i * ((cell - 24) / 3);
+    const bx = px + cell * (0.2 + i * 0.2);
     ctx.beginPath();
     ctx.moveTo(bx, py - 4);
     ctx.lineTo(bx, py + cell - 4);
@@ -326,11 +363,11 @@ function drawSwitchAndPortals(ctx, state, camera, time) {
     ctx.shadowBlur = 18;
     ctx.fillStyle = state.gatesOpen ? '#3dff8e' : '#ffd23e';
     ctx.beginPath();
-    ctx.ellipse(0, 6, 24, 11, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 6, cell * 0.44, cell * 0.2, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#173d22';
     ctx.beginPath();
-    ctx.ellipse(0, 2, 17, 8, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 2, cell * 0.32, cell * 0.15, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 16px system-ui, sans-serif';
@@ -350,11 +387,11 @@ function drawSwitchAndPortals(ctx, state, camera, time) {
     ctx.lineWidth = 6;
     for (let arm = 0; arm < 3; arm++) {
       ctx.beginPath();
-      ctx.arc(0, 0, cell * 0.34, arm * 2.1, arm * 2.1 + 1.5);
+      ctx.arc(0, 0, cell * 0.44, arm * 2.1, arm * 2.1 + 1.5);
       ctx.stroke();
     }
     ctx.restore();
-    drawFloatingLabel(ctx, px, py - 40, 'PORTAL', index ? '#57d7ff' : '#c77dff');
+    drawFloatingLabel(ctx, px, py - cell * 0.85, 'PORTAL', index ? '#57d7ff' : '#c77dff');
   });
 }
 
@@ -363,9 +400,20 @@ export function drawHero(ctx, state, px, py, time) {
   const moving = Math.hypot(hero.vx, hero.vy) > 0.15;
   const bob = moving ? Math.abs(Math.sin(time * 11)) * 4 : Math.sin(time * 2.4) * 1.6;
   const blink = hero.invulnerable > 0 && Math.floor(time * 14) % 2 === 0;
+  // Hero stays >=1.3 cells tall at every maze size, with a bright ground
+  // ring so the player spot is unmissable even in the 27x21 keep.
+  const heroScale = Math.max(0.98, Math.min(1.28, VIEW.cell / 39));
   ctx.save();
   ctx.translate(px, py);
-  ctx.scale(1.32, 1.32);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 3.5;
+  ctx.shadowColor = '#ffd23e';
+  ctx.shadowBlur = 16;
+  ctx.beginPath();
+  ctx.ellipse(0, VIEW.cell * 0.4, VIEW.cell * 0.62, VIEW.cell * 0.26, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.scale(heroScale, heroScale);
   if (blink) ctx.globalAlpha = 0.35;
   // Lantern glow pool.
   const glow = ctx.createRadialGradient(16, 2, 2, 16, 2, 92);
@@ -404,8 +452,8 @@ export function drawHero(ctx, state, px, py, time) {
   ctx.quadraticCurveTo(-21, -20, 0, -27);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = '#dbe7ff';
-  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 3.2;
   ctx.stroke();
   // Belt + gem clasp.
   ctx.fillStyle = '#ffd23e';
@@ -457,10 +505,13 @@ export function drawHero(ctx, state, px, py, time) {
   ctx.fill();
   ctx.restore();
   ctx.restore();
+  drawFloatingLabel(ctx, px, py - Math.max(46, VIEW.cell * 1.05), '▼ YOU', '#ffd23e');
 }
 
 export function drawSentinel(ctx, state, sentinel, px, py, time) {
-  const scale = sentinel.isBoss ? 1.72 : 1.28;
+  // Sentinels stay >=1.3 cells tall (boss ~1.8) at every maze size.
+  const baseScale = Math.max(0.98, Math.min(1.3, VIEW.cell / 38));
+  const scale = sentinel.isBoss ? baseScale * 1.38 : baseScale;
   const bob = Math.sin(sentinel.bobPhase) * 4;
   const chasing = sentinel.mode === 'chase';
   // Vision cone.
@@ -475,6 +526,18 @@ export function drawSentinel(ctx, state, sentinel, px, py, time) {
   ctx.arc(0, 0, VIEW.cell * 3.4, sentinel.facing - 0.62, sentinel.facing + 0.62);
   ctx.closePath();
   ctx.fill();
+  ctx.restore();
+
+  // Bright ground ring: danger spot reads instantly at any cell size.
+  ctx.save();
+  ctx.strokeStyle = chasing ? '#ff2d55' : '#e0aaff';
+  ctx.lineWidth = 3.5;
+  ctx.shadowColor = chasing ? '#ff2d55' : '#9d4edd';
+  ctx.shadowBlur = 16;
+  ctx.beginPath();
+  ctx.ellipse(px, py + VIEW.cell * 0.42, VIEW.cell * 0.62 * (sentinel.isBoss ? 1.3 : 1),
+    VIEW.cell * 0.26 * (sentinel.isBoss ? 1.3 : 1), 0, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.restore();
 
   ctx.save();
@@ -502,8 +565,8 @@ export function drawSentinel(ctx, state, sentinel, px, py, time) {
   ctx.closePath();
   ctx.fill();
   ctx.shadowBlur = 0;
-  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 3;
   ctx.stroke();
   // Side shards.
   ctx.fillStyle = chasing ? '#ff4d6d' : '#9d4edd';
@@ -555,7 +618,7 @@ export function drawSentinel(ctx, state, sentinel, px, py, time) {
   ctx.stroke();
   ctx.restore();
   if (chasing) drawFloatingLabel(ctx, px, py - 52 * scale, '!', '#ff2d55');
-  if (sentinel.isBoss) drawFloatingLabel(ctx, px, py - 78, '👑 CROWN SENTINEL', '#ffd23e');
+  if (sentinel.isBoss) drawFloatingLabel(ctx, px, py - 62 * scale, '👑 CROWN SENTINEL', '#ffd23e');
 }
 
 function drawParticles(ctx, state) {
@@ -579,11 +642,19 @@ export function drawMazeWorld(ctx, state, time) {
   ctx.clip();
   ctx.fillStyle = palette.sky;
   ctx.fillRect(0, VIEW.hudHeight, VIEW.panelX, VIEW.height - VIEW.hudHeight);
+  // Crisp frame around the whole maze so its full extent reads at a glance.
+  ctx.strokeStyle = palette.accent;
+  ctx.globalAlpha = 0.65;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(camera.offsetX - 2, VIEW.hudHeight + camera.offsetY - 2,
+    VIEW.cell * state.maze.width + 4, VIEW.cell * state.maze.height + 4);
+  ctx.globalAlpha = 1;
 
-  const minCellX = Math.max(0, Math.floor(camera.x) - 1);
-  const maxCellX = Math.min(state.maze.width - 1, Math.ceil(camera.x + VIEW.panelX / VIEW.cell) + 1);
-  const minCellY = Math.max(0, Math.floor(camera.y) - 1);
-  const maxCellY = Math.min(state.maze.height - 1, Math.ceil(camera.y + (VIEW.height - VIEW.hudHeight) / VIEW.cell) + 1);
+  // Whole maze, every cell, every frame — no scrolling camera.
+  const minCellX = 0;
+  const maxCellX = state.maze.width - 1;
+  const minCellY = 0;
+  const maxCellY = state.maze.height - 1;
 
   for (let y = minCellY; y <= maxCellY; y++) {
     for (let x = minCellX; x <= maxCellX; x++) {
@@ -621,11 +692,6 @@ export function drawMazeWorld(ctx, state, time) {
   // Key and EXIT draw after the walls (below) so their labels and glow are
   // never buried behind a tall wall block in the row beneath them.
 
-  // Walls and actors sorted by row, so tall walls overlap correctly.
-  const actors = [
-    ...state.sentinels.map((sentinel) => ({ kind: 'sentinel', ref: sentinel, y: sentinel.y })),
-    { kind: 'hero', ref: state.hero, y: state.hero.y },
-  ];
   for (let y = minCellY; y <= maxCellY; y++) {
     for (let x = minCellX; x <= maxCellX; x++) {
       const tile = state.maze.grid[y][x];
@@ -633,16 +699,15 @@ export function drawMazeWorld(ctx, state, time) {
       if (tile === '#') drawWallBlock(ctx, state, x, y, px, py, time);
       if (tile === 'D' || tile === 'G') drawDoorOrGate(ctx, state, tile, px, py, time);
     }
-    for (const actor of actors.filter((a) => Math.floor(a.y) === y)) {
-      const [px, py] = cellToScreen(state, camera, actor.ref.x, actor.ref.y);
-      if (actor.kind === 'hero') drawHero(ctx, state, px, py, time);
-      else drawSentinel(ctx, state, actor.ref, px, py, time);
-    }
   }
-  // Actors above/below the visible rows still draw (camera edges).
+  // Actors draw after every wall, sorted by row: at whole-maze cell sizes a
+  // wall block in the row below would otherwise cut the hero/sentinels off
+  // at the waist. Full silhouettes + ground rings read far better.
+  const actors = [
+    ...state.sentinels.map((sentinel) => ({ kind: 'sentinel', ref: sentinel, y: sentinel.y })),
+    { kind: 'hero', ref: state.hero, y: state.hero.y },
+  ].sort((a, b) => a.y - b.y);
   for (const actor of actors) {
-    const row = Math.floor(actor.y);
-    if (row >= minCellY && row <= maxCellY) continue;
     const [px, py] = cellToScreen(state, camera, actor.ref.x, actor.ref.y);
     if (actor.kind === 'hero') drawHero(ctx, state, px, py, time);
     else drawSentinel(ctx, state, actor.ref, px, py, time);
@@ -658,11 +723,16 @@ export function drawMazeWorld(ctx, state, time) {
 
   drawParticles(ctx, state);
 
-  if (state.level.mechanic === 'darkness') drawLanternDarkness(ctx, state, camera);
-  // Vignette.
-  const vignette = ctx.createRadialGradient(480, 430, 320, 480, 430, 760);
+  if (state.level.mechanic === 'darkness') {
+    drawLanternDarkness(ctx, state, camera);
+    // EXIT label stays on top of the dark, always.
+    drawFloatingLabel(ctx, exitX, exitY - VIEW.cell * 1.02,
+      state.hasKey ? 'EXIT →' : 'EXIT · LOCKED', state.hasKey ? '#3dff8e' : '#ffb03a');
+  }
+  // Gentle vignette — light enough that the maze corners stay readable.
+  const vignette = ctx.createRadialGradient(480, 430, 380, 480, 430, 780);
   vignette.addColorStop(0, 'rgba(0,0,0,0)');
-  vignette.addColorStop(1, 'rgba(0,0,0,0.5)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.3)');
   ctx.fillStyle = vignette;
   ctx.fillRect(0, VIEW.hudHeight, VIEW.panelX, VIEW.height - VIEW.hudHeight);
   ctx.restore();
@@ -672,19 +742,21 @@ function drawLanternDarkness(ctx, state, camera) {
   const [heroX, heroY] = cellToScreen(state, camera, state.hero.x, state.hero.y);
   const [exitX, exitY] = cellToScreen(state, camera, state.maze.exit[0] + 0.5, state.maze.exit[1] + 0.5);
   ctx.save();
-  const darkness = ctx.createRadialGradient(heroX, heroY, 90, heroX, heroY, 430);
+  // Generous lantern: the far maze dims but its corridors and walls still
+  // read — the whole keep is visible, the lantern just spotlights the hero.
+  const darkness = ctx.createRadialGradient(heroX, heroY, 170, heroX, heroY, 640);
   darkness.addColorStop(0, 'rgba(3,0,14,0)');
-  darkness.addColorStop(0.55, 'rgba(3,0,14,0.45)');
-  darkness.addColorStop(1, 'rgba(3,0,14,0.88)');
+  darkness.addColorStop(0.55, 'rgba(3,0,14,0.26)');
+  darkness.addColorStop(1, 'rgba(3,0,14,0.58)');
   ctx.fillStyle = darkness;
   ctx.fillRect(0, VIEW.hudHeight, VIEW.panelX, VIEW.height - VIEW.hudHeight);
   // The exit beam still pierces the dark.
-  const beamGlow = ctx.createRadialGradient(exitX, exitY, 4, exitX, exitY, 120);
-  beamGlow.addColorStop(0, 'rgba(61,255,142,0.4)');
+  const beamGlow = ctx.createRadialGradient(exitX, exitY, 4, exitX, exitY, 180);
+  beamGlow.addColorStop(0, 'rgba(61,255,142,0.55)');
   beamGlow.addColorStop(1, 'rgba(61,255,142,0)');
   ctx.fillStyle = beamGlow;
   ctx.beginPath();
-  ctx.arc(exitX, exitY, 120, 0, Math.PI * 2);
+  ctx.arc(exitX, exitY, 180, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
